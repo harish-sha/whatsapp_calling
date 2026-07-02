@@ -1,4 +1,9 @@
 import { createWhatsAppCall } from "../services/meta.service.js";
+import {
+  addTranscriptChunk,
+  clearTranscript,
+  getTranscript,
+} from "../services/transcript.service.js";
 
 export const initiateCall = async (req, res, next) => {
   try {
@@ -28,7 +33,7 @@ export const answerCall = async (req, res, next) => {
 
     const payload = {
       messaging_product: "whatsapp",
-      id: call_id,
+      call_id: call_id,
       action: "accept",
       session: {
         sdp: sdp,
@@ -49,7 +54,7 @@ export const terminateCall = async (req, res, next) => {
 
     const payload = {
       messaging_product: "whatsapp",
-      id: call_id,
+      call_id: call_id,
       action: "terminate",
     };
 
@@ -60,8 +65,49 @@ export const terminateCall = async (req, res, next) => {
   }
 };
 
+export const addTranscript = async (req, res, next) => {
+  try {
+    const chunk = addTranscriptChunk(req.body);
+    const roomId = chunk.session_id || chunk.call_id;
+
+    if (global.io && roomId) {
+      global.io.to(roomId).emit("transcript_chunk", chunk);
+    }
+
+    return res.status(201).json({ success: true, data: chunk });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const listTranscript = async (req, res, next) => {
+  try {
+    const { call_id, session_id } = req.query;
+    const transcript = getTranscript({ call_id, session_id });
+
+    return res.status(200).json({ success: true, data: transcript });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const deleteTranscript = async (req, res, next) => {
+  try {
+    const { call_id, session_id } = req.body;
+    const deleted = clearTranscript({ call_id, session_id });
+
+    return res.status(200).json({ success: true, deleted });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const receiveWebhook = async (req, res) => {
   const body = req.body;
+
+  if (global.io) {
+    global.io.emit("raw_webhook", body);
+  }
 
   try {
     console.log("\n==========================================");
@@ -104,7 +150,18 @@ export const receiveWebhook = async (req, res) => {
         } else {
           console.log("[CALL EVENT] Call Ended Normally.");
         }
-        if (global.io) global.io.to(sessionId).emit("call_terminated", call);
+        // if (global.io) global.io.to(sessionId).emit("call_terminated", call);
+        if (global.io) {
+          global.io.to(sessionId).emit("call_terminated", call);
+          global.io.to(sessionId).emit("transcript_completed", {
+            call_id: call.id,
+            session_id: sessionId,
+            transcript: getTranscript({
+              call_id: call.id,
+              session_id: sessionId,
+            }),
+          });
+        }
       }
     }
 
